@@ -114,11 +114,9 @@ pub fn create_new_world(base_path: &Path) -> Result<String, String> {
     fs::create_dir_all(new_world_path.join("region"))
         .map_err(|e| format!("Failed to create world directory: {e}"))?;
 
-    // Copy the region template file
-    const REGION_TEMPLATE: &[u8] = include_bytes!("../assets/minecraft/region.template");
-    let region_path = new_world_path.join("region").join("r.0.0.mca");
-    fs::write(&region_path, REGION_TEMPLATE)
-        .map_err(|e| format!("Failed to create region file: {e}"))?;
+    // Do not pre-seed any region files here.
+    // Region files are created during save only for the actually generated area,
+    // which keeps everything outside the rectangular footprint as true void.
 
     // Add the level.dat file
     const LEVEL_TEMPLATE: &[u8] = include_bytes!("../assets/minecraft/level.dat");

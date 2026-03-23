@@ -1,5 +1,10 @@
 use crate::args::Args;
-use crate::block_definitions::{BEDROCK, DIRT, GRASS_BLOCK, SMOOTH_STONE, STONE};
+use crate::block_definitions::{
+    ANDESITE, BEDROCK, COAL_ORE, COPPER_ORE, DEEPSLATE, DEEPSLATE_DIAMOND_ORE,
+    DEEPSLATE_LAPIS_ORE, DEEPSLATE_REDSTONE_ORE, DIAMOND_ORE, DIORITE, DIRT, GOLD_ORE,
+    GRANITE, GRASS_BLOCK, GRAVEL, IRON_ORE, LAPIS_ORE, REDSTONE_ORE, SMOOTH_STONE, STONE,
+    TUFF,
+};
 use crate::coordinate_system::cartesian::XZBBox;
 use crate::coordinate_system::geographic::LLBBox;
 use crate::element_processing::*;
@@ -19,6 +24,163 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 pub const MIN_Y: i32 = -64;
+const BEDROCK_ROOF_Y: i32 = MIN_Y + 4;
+const DEEPSLATE_TRANSITION_Y: i32 = -8;
+const ORE_SEED: u64 = 0xA4E1_5F90_7C3D_2B11;
+const GEOLOGY_SEED: u64 = 0x6C8B_9A27_D451_3FE2;
+
+#[inline(always)]
+fn mix64(mut x: u64) -> u64 {
+    x ^= x >> 30;
+    x = x.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    x ^= x >> 27;
+    x = x.wrapping_mul(0x94d0_49bb_1331_11eb);
+    x ^ (x >> 31)
+}
+
+#[inline(always)]
+fn chunk_local_seed(chunk_x: i32, chunk_z: i32, salt: u64) -> u64 {
+    let x = chunk_x as u32 as u64;
+    let z = chunk_z as u32 as u64;
+    mix64((x << 32) ^ z ^ salt)
+}
+
+#[inline(always)]
+fn block_noise(seed: u64, x: i32, y: i32, z: i32) -> u64 {
+    let x = x as u32 as u64;
+    let y = y as u32 as u64;
+    let z = z as u32 as u64;
+    mix64(seed ^ (x << 32) ^ (z << 1) ^ y.rotate_left(17))
+}
+
+#[inline(always)]
+fn geology_block_for(seed: u64, x: i32, y: i32, z: i32, host: crate::block_definitions::Block) -> crate::block_definitions::Block {
+    let roll = (block_noise(seed, x, y, z) % 10_000) as u32;
+    if host == DEEPSLATE {
+        if roll < 360 {
+            TUFF
+        } else if roll < 580 {
+            GRAVEL
+        } else if roll < 760 {
+            ANDESITE
+        } else if roll < 900 {
+            DIORITE
+        } else if roll < 1_000 {
+            GRANITE
+        } else {
+            host
+        }
+    } else if roll < 140 {
+        GRAVEL
+    } else if roll < 330 {
+        ANDESITE
+    } else if roll < 500 {
+        DIORITE
+    } else if roll < 690 {
+        GRANITE
+    } else if y < -24 && roll < 930 {
+        TUFF
+    } else {
+        host
+    }
+}
+
+#[inline(always)]
+fn ore_block_for(seed: u64, x: i32, y: i32, z: i32, host: crate::block_definitions::Block) -> crate::block_definitions::Block {
+    let roll = (block_noise(seed, x, y, z) % 10_000) as u32;
+
+    // SMP-friendly tuning:
+    // - keep diamonds rare, but no longer miserly
+    // - make iron/coal reliably support early survival for multiple players
+    // - make redstone/lapis show up often enough for group progression
+    // - keep copper common for building without overwhelming the underground mix
+    if host == DEEPSLATE {
+        if y < -54 && roll < 8 {
+            DEEPSLATE_DIAMOND_ORE
+        } else if y < -38 && roll < 40 {
+            DEEPSLATE_REDSTONE_ORE
+        } else if y < -30 && roll < 52 {
+            GOLD_ORE
+        } else if y < -26 && roll < 68 {
+            DEEPSLATE_LAPIS_ORE
+        } else if y < -18 && roll < 140 {
+            IRON_ORE
+        } else if y < 24 && roll < 280 {
+            COAL_ORE
+        } else if y < 48 && roll < 430 {
+            COPPER_ORE
+        } else {
+            host
+        }
+    } else if y < -26 && roll < 16 {
+        DIAMOND_ORE
+    } else if y < -18 && roll < 70 {
+        REDSTONE_ORE
+    } else if y < -10 && roll < 90 {
+        GOLD_ORE
+    } else if y < 16 && roll < 120 {
+        LAPIS_ORE
+    } else if y < 48 && roll < 220 {
+        IRON_ORE
+    } else if y < 96 && roll < 420 {
+        COAL_ORE
+    } else if y < 72 && roll < 560 {
+        COPPER_ORE
+    } else {
+        host
+    }
+}
+
+#[inline(always)]
+fn underground_host_block(ground_y: i32, y: i32) -> crate::block_definitions::Block {
+    let depth_from_surface = ground_y - y;
+    if y <= BEDROCK_ROOF_Y {
+        BEDROCK
+    } else if y <= DEEPSLATE_TRANSITION_Y {
+        DEEPSLATE
+    } else if depth_from_surface > 18 {
+        STONE
+    } else if y < 8 {
+        if ((ground_y ^ y) & 1) == 0 {
+            DEEPSLATE
+        } else {
+            STONE
+        }
+    } else {
+        STONE
+    }
+}
+
+fn generate_underground_column(editor: &mut WorldEditor, x: i32, z: i32, ground_y: i32) {
+    let top_y = ground_y - 3;
+    if top_y < MIN_Y + 1 {
+        return;
+    }
+
+    let chunk_seed = chunk_local_seed(x >> 4, z >> 4, GEOLOGY_SEED);
+    let ore_seed = chunk_local_seed(x >> 4, z >> 4, ORE_SEED);
+
+    for y in (MIN_Y + 1)..=top_y {
+        if editor.block_at_absolute(x, y, z) {
+            continue;
+        }
+
+        let host = underground_host_block(ground_y, y);
+        if host == BEDROCK {
+            editor.set_block_absolute(BEDROCK, x, y, z, None, Some(&[BEDROCK]));
+            continue;
+        }
+
+        let geology = geology_block_for(chunk_seed, x, y, z, host);
+        let final_block = if geology == host {
+            ore_block_for(ore_seed, x, y, z, host)
+        } else {
+            geology
+        };
+
+        editor.set_block_if_absent_absolute(final_block, x, y, z);
+    }
+}
 
 /// Generation options that can be passed separately from CLI Args
 #[derive(Clone)]
@@ -382,8 +544,8 @@ pub fn generate_world_with_options(
                     // Check if this coordinate is in an urban area (O(1) lookup)
                     let is_urban = has_urban_ground && urban_lookup.is_urban(x, z);
 
-                    // Add default dirt and grass layer if there isn't a stone layer already
-                    if !editor.check_for_block_absolute(x, ground_y, z, Some(&[STONE]), None) {
+                    // Add default dirt and grass layer if there isn't already a solid terrain cap.
+                    if !editor.check_for_block_absolute(x, ground_y, z, Some(&[STONE, DEEPSLATE]), None) {
                         if is_urban {
                             // Urban area: smooth stone ground
                             editor.set_block_if_absent_absolute(SMOOTH_STONE, x, ground_y, z);
@@ -395,18 +557,11 @@ pub fn generate_world_with_options(
                         editor.set_block_if_absent_absolute(DIRT, x, ground_y - 2, z);
                     }
 
-                    // Fill underground with stone
+                    // Fill underground with a survival-friendly layered profile.
                     if args.fillground {
-                        editor.fill_column_absolute(
-                            STONE,
-                            x,
-                            z,
-                            MIN_Y + 1,
-                            ground_y - 3,
-                            true, // skip_existing: don't overwrite blocks placed by element processing
-                        );
+                        generate_underground_column(&mut editor, x, z, ground_y);
                     }
-                    // Generate a bedrock level at MIN_Y
+                    // Always generate the base bedrock floor at MIN_Y.
                     editor.set_block_absolute(BEDROCK, x, MIN_Y, z, None, Some(&[BEDROCK]));
 
                     block_counter += 1;

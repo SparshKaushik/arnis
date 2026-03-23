@@ -4,7 +4,6 @@
 
 use super::common::{Chunk, ChunkToModify, Section};
 use super::WorldEditor;
-use crate::block_definitions::GRASS_BLOCK;
 use crate::progress::emit_gui_progress_update;
 use colored::Colorize;
 use fastanvil::Region;
@@ -18,21 +17,16 @@ use std::io::Write;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-/// Cached base chunk sections (grass at Y=-62)
-/// Computed once on first use and reused for all empty chunks
+/// Cached empty chunk sections for void chunks.
+/// Computed once on first use and reused for all untouched chunks outside the generated footprint.
 static BASE_CHUNK_SECTIONS: OnceLock<Vec<Section>> = OnceLock::new();
 
-/// Get or create the cached base chunk sections
+/// Get or create the cached base chunk sections.
+///
+/// We intentionally keep this empty so any chunk outside the generated rectangular
+/// footprint remains a true void chunk instead of inheriting a flat grass layer.
 fn get_base_chunk_sections() -> &'static [Section] {
-    BASE_CHUNK_SECTIONS.get_or_init(|| {
-        let mut chunk = ChunkToModify::default();
-        for x in 0..16 {
-            for z in 0..16 {
-                chunk.set_block(x, -62, z, GRASS_BLOCK);
-            }
-        }
-        chunk.sections().collect()
-    })
+    BASE_CHUNK_SECTIONS.get_or_init(Vec::new)
 }
 
 #[cfg(feature = "gui")]
@@ -65,8 +59,8 @@ impl<'a> WorldEditor<'a> {
         Ok(Region::from_stream(region_file)?)
     }
 
-    /// Helper function to create a base chunk with grass blocks at Y -62
-    /// Uses cached sections for efficiency - only serialization happens per chunk
+    /// Helper function to create a void chunk.
+    /// Uses cached sections for efficiency - only serialization happens per chunk.
     pub(super) fn create_base_chunk(
         abs_chunk_x: i32,
         abs_chunk_z: i32,
@@ -339,7 +333,8 @@ fn merge_compound_list(chunk: &mut Chunk, chunk_to_modify: &ChunkToModify, key: 
             }
         }
     } else if let Some(new_entities) = chunk_to_modify.other.get(key) {
-        chunk.other.insert(key.to_string(), new_entities.clone());
+        let copied_entities: Value = new_entities.clone();
+        chunk.other.insert(key.to_string(), copied_entities);
     }
 }
 

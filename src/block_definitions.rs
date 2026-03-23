@@ -327,6 +327,14 @@ impl Block {
             246 => "potted_red_tulip",
             247 => "potted_dandelion",
             248 => "potted_blue_orchid",
+            249 => "deepslate",
+            250 => "tuff",
+            145 => "redstone_ore",
+            146 => "lapis_ore",
+            147 => "diamond_ore",
+            148 => "deepslate_redstone_ore",
+            149 => "deepslate_lapis_ore",
+            150 => "deepslate_diamond_ore",
             _ => panic!("Invalid id"),
         }
     }
@@ -853,6 +861,12 @@ pub const COAL_ORE: Block = Block::new(128);
 pub const GOLD_ORE: Block = Block::new(129);
 pub const COPPER_ORE: Block = Block::new(130);
 pub const CLAY: Block = Block::new(131);
+pub const REDSTONE_ORE: Block = Block::new(145);
+pub const LAPIS_ORE: Block = Block::new(146);
+pub const DIAMOND_ORE: Block = Block::new(147);
+pub const DEEPSLATE_REDSTONE_ORE: Block = Block::new(148);
+pub const DEEPSLATE_LAPIS_ORE: Block = Block::new(149);
+pub const DEEPSLATE_DIAMOND_ORE: Block = Block::new(150);
 pub const DIRT_PATH: Block = Block::new(132);
 pub const ICE: Block = Block::new(133);
 pub const PACKED_ICE: Block = Block::new(134);
@@ -962,6 +976,8 @@ pub const BRICK_SLAB: Block = Block::new(245);
 pub const POTTED_RED_TULIP: Block = Block::new(246);
 pub const POTTED_DANDELION: Block = Block::new(247);
 pub const POTTED_BLUE_ORCHID: Block = Block::new(248);
+pub const DEEPSLATE: Block = Block::new(249);
+pub const TUFF: Block = Block::new(250);
 
 /// Maps a block to its corresponding stair variant
 #[inline]
